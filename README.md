@@ -22,95 +22,31 @@ walk-forward backtest code, architecture manifests, and curated result artifacts
 
 ## Research Flow
 
-The research workflow at the level used for experiment
-planning and review. For script-level dependencies, see
-[docs/DEPENDENCY_GRAPH.md](docs/DEPENDENCY_GRAPH.md).
+Start with the [hosted dataset](https://huggingface.co/datasets/mospira/open30-equity-features)
+or build it from minute bars and news. You can **backtest a strategy** and
+**export a model** independently using the same dataset.
 
 ```mermaid
-flowchart LR
-  manifest["Architecture manifest<br/>architectures/open30_v2.yaml<br/>or v1_x.yaml"]
-
-  subgraph build["Data and Label Build"]
-    bars["1m bars<br/>data/raw/candles_1m.parquet"]
-    news["Daily news<br/>data/raw/news_daily/*.parquet"]
-    sentiment["Canonical sentiment<br/>data/interim/canonical/sentiment_scores.parquet"]
-    features["Feature modules<br/>daily, open, market, sentiment"]
-    feature_table["Feature table<br/>data/processed/features_table.parquet"]
-    instances["Trade instances<br/>(date, ticker, side)"]
-    labels["Target labels<br/>y_type, y_R, hit minute, ambiguity"]
-    dataset["Model dataset<br/>data/processed/dataset_open30m.parquet"]
-  end
-
-  subgraph backtest["Walk-Forward Backtest"]
-    window["Rolling train window<br/>lookback, step, embargo"]
-    train["Train XGBoost heads<br/>long-side training rows"]
-    calibrate["Calibrate probabilities<br/>isotonic regression"]
-    score["Score daily candidates<br/>probabilities and EV"]
-    head_winners["Select per-head winners<br/>reward multiples"]
-    selector{"Selection mode"}
-    meta["Meta expected-return selector<br/>open30_v2"]
-    raw_ev["Raw EV selector<br/>open30_v1 and v1_x"]
-    trade_gate{"Eligible trade?"}
-    sizing["Buying-power sizing<br/>1x, 2x, or 4x policy"]
-    daily["Daily account record"]
-  end
-
-  subgraph review["Research Review Outputs"]
-    metrics["summary_metrics.csv"]
-    trades["*_trades.csv and *_daily.csv"]
-    curves["equity_curves.csv<br/>rolling_pnl_chart.png"]
-    reliability["*_reliability.csv/png"]
-    mix["head_selection_mix.csv"]
-    metadata["run_metadata.json<br/>architecture_manifest.json"]
-  end
-
-  subgraph export["Local Bundle Export"]
-    retrain["run_retrain_latest.py"]
-    bundle["models/live/YYYYMMDD/*<br/>model heads, calibrators, config"]
-    latest["latest.json"]
-  end
-
-  manifest --> labels
-  manifest --> window
-  manifest --> selector
-  manifest --> retrain
-
-  bars --> features
-  news --> sentiment
-  sentiment --> features
-  features --> feature_table
-  features --> instances
-  bars --> labels
-  instances --> labels
-  feature_table --> dataset
-  instances --> dataset
-  labels --> dataset
-
-  dataset --> window
-  window --> train
-  train --> calibrate
-  calibrate --> score
-  score --> head_winners
-  head_winners --> selector
-  selector --> meta
-  selector --> raw_ev
-  meta --> trade_gate
-  raw_ev --> trade_gate
-  trade_gate -->|yes| sizing
-  trade_gate -->|no| daily
-  sizing --> daily
-
-  daily --> metrics
-  daily --> trades
-  daily --> curves
-  daily --> reliability
-  daily --> mix
-  window --> metadata
-
-  dataset --> retrain
-  retrain --> bundle
-  bundle --> latest
+flowchart TD
+  build["Build features and labels<br/>run_pipeline.py"] --> data[("Labeled dataset<br/>dataset_open30m.parquet")]
+  download["Download the dataset<br/>from Hugging Face"] --> data
+  data --> test["Walk-forward backtest<br/>run_backtest.py"]
+  data --> exportModel["Train the latest model<br/>run_retrain_latest.py"]
+  test --> reports["Trade logs and metrics<br/>reports/"]
+  exportModel --> bundle["Local model bundle<br/>models/live/"]
 ```
+
+**Walk-forward testing** trains and calibrates XGBoost on past data, then
+simulates one long trade or no trade per strategy each day. At each retrain,
+the training window moves forward and the process repeats.
+
+| [Strategy](architectures/) | How it picks a trade |
+| --- | --- |
+| v1 and v1.x | Pick the trade with the highest expected value (EV) if it clears the threshold. |
+| v2 | Pick the best eligible trade by EV for each reward multiple. A second model chooses the one with the highest predicted return, skipping the day if that return is zero or negative. |
+
+See [Reproducibility](#reproducibility) for commands and the
+[dependency graph](docs/DEPENDENCY_GRAPH.md) for individual scripts and files.
 
 ## Setup
 
